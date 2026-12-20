@@ -110,6 +110,7 @@ import { visitHeader } from "../../core/visit.js";
 import { EDGE_SCRIPT_VERSION } from "./lib/config.js";
 import { PASSTHROUGH, fetchOrigin } from "./lib/origin.js";
 import { clientIp, visitorUrl } from "./lib/request.js";
+import { isSearchRequest, serveAgentSearch } from "./lib/search.js";
 
 /**
  * A view of the request carrying the URL the VISITOR asked for.
@@ -180,7 +181,8 @@ function isPassthrough(request, url, env) {
   if (request.headers.get("upgrade")) return true;
 
   const method = request.method;
-  if (method === "GET") return false;
+  // GET, plus QUERY on the agent search path only.
+  if (method === "GET" || isSearchRequest(method, url)) return false;
   // HEAD must answer with the SAME status and headers as GET (RFC 9110), and
   // these paths exist only in NORG's bucket — passing HEAD to the origin would
   // 404 every one of them while GET returned 200.
@@ -507,6 +509,12 @@ export async function handleRequest(originRequest, env) {
     return healthResponse(env, isEntitled());
   }
   if (isPassthrough(originRequest, url, env)) return PASSTHROUGH;
+
+  // Agent search answers every caller alike, so it runs before the human fast
+  // path and all classification.
+  if (isSearchRequest(originRequest.method, url)) {
+    return serveAgentSearch(originRequest, env, url, await getBotFeed(env));
+  }
 
   // The human fast path: no feed, no NORG. A passthrough event is sent only
   // when the install opts in, behind the response via Bunny's waitUntil.

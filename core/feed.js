@@ -72,6 +72,8 @@ export async function readFeedBody(response) {
       // origin. An array of normalised EdgeRoute paths.
       skipPaths: Array.isArray(data.skip_paths) ? data.skip_paths : [],
       contentVersion: data.content_version || "",
+      // Only an explicit false turns agent search off; a missing key is on.
+      agentSearchEnabled: data.agent_search?.enabled !== false,
       responseCache: {
         enabled: rc.enabled === true,
         // Nullish (not falsy) fallback: an operator-set ttl of 0 is a valid

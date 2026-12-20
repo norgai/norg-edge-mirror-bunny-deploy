@@ -33,6 +33,7 @@ the edge.
 | Googlebot, Bingbot, and other web-index crawlers | Your site, byte-for-byte unchanged |
 | An AI agent asking for a page NORG has rendered | The NORG render, served **at your own URL** |
 | An AI agent asking for a page NORG hasn't rendered | Your own page, stripped to the token-dense facts |
+| Anyone calling `GET` or `QUERY /.well-known/search` | Your own reply if it is a 200 and not HTML, otherwise NORG's search of your site (`X-Norg-Edge: search`). Turning agent search off for the site passes it straight to your origin |
 
 Three rules are built in with no off switch: it must never break your site,
 search engines always see what humans see, and nothing happens until NORG has

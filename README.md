@@ -6,7 +6,7 @@ This repo holds NORG's edge router for sites served through **bunny.net**. It in
 
 > **On Cloudflare?** Use the [Cloudflare Worker](https://github.com/norgai/norg-edge-mirror-cloudflare-deploy) instead. Other platforms are listed under [Other platforms](#other-platforms).
 
-Current version: **0.2.2**, set by `EDGE_SCRIPT_VERSION` in `bunny/src/lib/config.js`.
+Current version: **1.0.0**, set by `EDGE_SCRIPT_VERSION` in `bunny/src/lib/config.js`.
 
 ---
 
@@ -18,6 +18,7 @@ Current version: **0.2.2**, set by `EDGE_SCRIPT_VERSION` in `bunny/src/lib/confi
 | Googlebot, Bingbot and other search crawlers | Your site, unchanged |
 | An AI agent, on a page NORG has rendered | The NORG render, at your own URL, with no redirect |
 | An AI agent, on a page not rendered yet | Your page stripped to its facts, while NORG renders it |
+| Anyone, `GET` or `QUERY /.well-known/search` | Your own reply if it is a 200 and not HTML, otherwise NORG's search |
 
 A Bunny middleware script runs on a cache miss only, so the installer keeps your HTML out of the pull zone's cache. Read [The cache is the hazard](bunny/README.md#the-cache-is-the-hazard) before installing. When `EDGE_HOSTNAME` is set, an edge rule also tells your origin the public hostname in `X-Norg-Public-Host`.
 

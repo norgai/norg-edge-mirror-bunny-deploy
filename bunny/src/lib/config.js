@@ -28,6 +28,9 @@
  * deployable with its own pin; content-craft compares it against
  * EDGE_WORKER_VERSION_BUNNY.
  *
+ * 1.0.0 — serves GET and QUERY /.well-known/search, origin first. content-craft
+ * reserves 1.0.0 as the first search-capable Bunny version.
+ *
  * 0.2.3 — the health-probe key is compared in constant time (it was a plain
  * ===, so a guess could be refined by timing); internal references scrubbed
  * from comments. No behaviour change otherwise.
@@ -44,7 +47,7 @@
  * gone; and the installer keeps HTML out of the pull zone's cache by default
  * with an HTML-only edge rule rather than the zone-wide bypass.
  */
-export const EDGE_SCRIPT_VERSION = "0.2.3";
+export const EDGE_SCRIPT_VERSION = "1.0.0";
 
 // Environment names this install reads. Mirrors build_worker_bindings() in
 // content-craft's install_service.py; adding a binding there means adding it

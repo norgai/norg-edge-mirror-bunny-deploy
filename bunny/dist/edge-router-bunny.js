@@ -198,7 +198,7 @@ function isConfigured(env) {
 }
 
 // bunny/src/lib/config.js
-var EDGE_SCRIPT_VERSION = "0.2.3";
+var EDGE_SCRIPT_VERSION = "1.0.0";
 var ENV_NAMES = [
   "SITE_ID",
   "NORG_SITE_KEY",
@@ -251,13 +251,13 @@ function visitorUrl(request) {
 
 // bunny/src/lib/origin.js
 var PASSTHROUGH = Object.freeze({ norgEdge: "passthrough" });
-async function fetchOrigin(request, timeoutMs) {
+async function fetchOrigin(request, timeoutMs, body) {
   try {
     const headers = new Headers(request.headers);
     headers.set(LOOP_GUARD_HEADER, "1");
     const host = visitorHost(request);
     if (host) headers.set(PUBLIC_HOST_HEADER, host);
-    return await fetch(new Request(request.url, { method: request.method, headers }), {
+    return await fetch(new Request(request.url, { method: request.method, headers, body }), {
       signal: AbortSignal.timeout(timeoutMs)
     });
   } catch (e) {
@@ -548,6 +548,8 @@ async function readFeedBody(response) {
       // origin. An array of normalised EdgeRoute paths.
       skipPaths: Array.isArray(data.skip_paths) ? data.skip_paths : [],
       contentVersion: data.content_version || "",
+      // Only an explicit false turns agent search off; a missing key is on.
+      agentSearchEnabled: data.agent_search?.enabled !== false,
       responseCache: {
         enabled: rc.enabled === true,
         // Nullish (not falsy) fallback: an operator-set ttl of 0 is a valid
@@ -994,7 +996,7 @@ function viewerAttributes(headers) {
 function firstField(raw) {
   return raw ? raw.split(":")[0] : null;
 }
-function encode(document) {
+function encodeDocument(document) {
   const bytes = new TextEncoder().encode(JSON.stringify(document));
   let binary = "";
   for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
@@ -1014,9 +1016,9 @@ function visitHeader(request, classification, served, servedOnMiss) {
   for (const [key, value] of Object.entries(viewerAttributes(request.headers))) {
     if (value !== null) document[key] = String(value).slice(0, MAX_FIELD_CHARS);
   }
-  let encoded = encode(document);
+  let encoded = encodeDocument(document);
   if (encoded.length > MAX_HEADER_BYTES) {
-    encoded = encode({ ...document, user_agent: userAgent.slice(0, 128) });
+    encoded = encodeDocument({ ...document, user_agent: userAgent.slice(0, 128) });
   }
   return encoded;
 }
@@ -1068,6 +1070,83 @@ function reportPassthrough(env, request, classification) {
   if (typeof env.EDGE_KEEPALIVE === "function") env.EDGE_KEEPALIVE(done);
 }
 
+// bunny/src/lib/search.js
+var SEARCH_PATH = "/.well-known/search";
+var SEARCH_METHODS = /* @__PURE__ */ new Set(["GET", "QUERY"]);
+var UPSTREAM_TIMEOUT_MS = 1e4;
+function isSearchRequest(method, url) {
+  return url.pathname === SEARCH_PATH && SEARCH_METHODS.has(method);
+}
+function upstreamUrl(env, url) {
+  const upstream = new URL(`${binding(env, "NORG_API_URL")}/api/v1/public/agent-search`);
+  for (const [name, value] of url.searchParams) {
+    if (name.toLowerCase() !== "host") upstream.searchParams.append(name, value);
+  }
+  upstream.searchParams.set("host", url.hostname);
+  return upstream.toString();
+}
+function upstreamHeaders(originRequest, env, feed) {
+  const headers = new Headers(controlHeaders(env));
+  headers.delete("Content-Type");
+  const userAgent = originRequest.headers.get("user-agent") || "";
+  const { is_ai_bot, bot_name, company, purpose } = classifyAgent(userAgent, feed.patterns);
+  headers.set(
+    "X-Norg-Visit",
+    encodeDocument({
+      is_ai_bot,
+      bot_name,
+      company,
+      purpose,
+      client_ip: clientIp(originRequest) || null,
+      ip_country: originRequest.headers.get("cdn-requestcountrycode")
+    })
+  );
+  if (userAgent) headers.set("User-Agent", userAgent);
+  const contentType = originRequest.headers.get("content-type");
+  if (originRequest.method === "QUERY" && contentType) headers.set("Content-Type", contentType);
+  return headers;
+}
+function replyHeaders(upstream) {
+  const headers = new Headers({
+    "X-Norg-Edge": "search",
+    "Cache-Control": "private, no-store",
+    "CDN-Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff"
+  });
+  for (const name of ["Content-Type", "Retry-After"]) {
+    const value = upstream?.get(name);
+    if (value) headers.set(name, value);
+  }
+  return headers;
+}
+async function askNorg(originRequest, env, url, feed, body) {
+  try {
+    const upstream = await fetch(upstreamUrl(env, url), {
+      method: originRequest.method,
+      headers: upstreamHeaders(originRequest, env, feed),
+      body,
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
+    });
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: replyHeaders(upstream.headers)
+    });
+  } catch (e) {
+    console.error("norg edge agent search failed", e);
+    const headers = replyHeaders(null);
+    headers.set("Content-Type", "text/plain; charset=utf-8");
+    return new Response("Search is unavailable", { status: 503, headers });
+  }
+}
+async function serveAgentSearch(originRequest, env, url, feed) {
+  if (!feed.entitled || !feed.agentSearchEnabled) return PASSTHROUGH;
+  const body = originRequest.method === "QUERY" ? await originRequest.clone().arrayBuffer() : void 0;
+  const origin = await fetchOrigin(originRequest, MIRROR_FETCH_TIMEOUT_MS, body);
+  const contentType = origin?.headers.get("content-type") || "";
+  if (origin?.status === 200 && !/text\/html/i.test(contentType)) return origin;
+  return askNorg(originRequest, env, url, feed, body);
+}
+
 // bunny/src/router.js
 function toVisitorRequest(originRequest, url) {
   return new Request(url.toString(), {
@@ -1090,7 +1169,7 @@ function isPassthrough(request, url, env) {
   if (request.headers.get(LOOP_GUARD_HEADER)) return true;
   if (request.headers.get("upgrade")) return true;
   const method = request.method;
-  if (method === "GET") return false;
+  if (method === "GET" || isSearchRequest(method, url)) return false;
   if (method === "HEAD" && isNorgOwnedArtifactPath(url.pathname)) return false;
   if (method === "POST" && isMcpPath(url.pathname)) return false;
   return true;
@@ -1223,6 +1302,9 @@ async function handleRequest(originRequest, env) {
     return healthResponse(env, isEntitled());
   }
   if (isPassthrough(originRequest, url, env)) return PASSTHROUGH;
+  if (isSearchRequest(originRequest.method, url)) {
+    return serveAgentSearch(originRequest, env, url, await getBotFeed(env));
+  }
   const exit = fastPathExit(request, url, request.headers.get("user-agent") || "");
   if (exit) {
     if (exit === "human") reportPassthrough(env, request, anonymousClassification());

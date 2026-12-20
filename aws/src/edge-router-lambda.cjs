@@ -640,6 +640,8 @@ async function readFeedBody(response) {
       // origin. An array of normalised EdgeRoute paths.
       skipPaths: Array.isArray(data.skip_paths) ? data.skip_paths : [],
       contentVersion: data.content_version || "",
+      // Only an explicit false turns agent search off; a missing key is on.
+      agentSearchEnabled: data.agent_search?.enabled !== false,
       responseCache: {
         enabled: rc.enabled === true,
         // Nullish (not falsy) fallback: an operator-set ttl of 0 is a valid
@@ -1230,7 +1232,7 @@ function viewerAttributes(headers) {
 function firstField(raw) {
   return raw ? raw.split(":")[0] : null;
 }
-function encode(document) {
+function encodeDocument(document) {
   const bytes = new TextEncoder().encode(JSON.stringify(document));
   let binary = "";
   for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
@@ -1250,9 +1252,9 @@ function visitHeader(request, classification, served, servedOnMiss) {
   for (const [key, value] of Object.entries(viewerAttributes(request.headers))) {
     if (value !== null) document[key] = String(value).slice(0, MAX_FIELD_CHARS);
   }
-  let encoded = encode(document);
+  let encoded = encodeDocument(document);
   if (encoded.length > MAX_HEADER_BYTES) {
-    encoded = encode({ ...document, user_agent: userAgent.slice(0, 128) });
+    encoded = encodeDocument({ ...document, user_agent: userAgent.slice(0, 128) });
   }
   return encoded;
 }

@@ -39,9 +39,10 @@ export const PASSTHROUGH = Object.freeze({ norgEdge: "passthrough" });
  *
  * @param {Request} request Origin-pointed request from the middleware hook.
  * @param {number} timeoutMs Abort budget in milliseconds.
+ * @param {ArrayBuffer} [body] Body to replay (QUERY only).
  * @returns {Promise<?Response>} Origin response, or null when unreachable.
  */
-export async function fetchOrigin(request, timeoutMs) {
+export async function fetchOrigin(request, timeoutMs, body) {
   try {
     const headers = new Headers(request.headers);
     headers.set(LOOP_GUARD_HEADER, "1");
@@ -50,7 +51,7 @@ export async function fetchOrigin(request, timeoutMs) {
     // unconditionally so an inbound value can never be trusted.
     const host = visitorHost(request);
     if (host) headers.set(PUBLIC_HOST_HEADER, host);
-    return await fetch(new Request(request.url, { method: request.method, headers }), {
+    return await fetch(new Request(request.url, { method: request.method, headers, body }), {
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
